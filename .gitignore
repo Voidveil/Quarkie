@@ -1,0 +1,17 @@
+﻿# Virtual Environment & Python Cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Runtime Logs & Temporary Debug Traces
+logs/
+*.log
+api_debug_trace.csv
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
