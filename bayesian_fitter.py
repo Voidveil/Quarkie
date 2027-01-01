@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from parallel_engine import run_parallel_batch, GPU_AVAILABLE, GPU_NAME

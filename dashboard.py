@@ -1,4 +1,4 @@
-﻿import os
+import os
 import sys
 import platform
 from datetime import datetime

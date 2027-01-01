@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 from scipy.integrate import solve_ivp
 from physics_core import G, c, M_sun, cfl_quark_eos_params, eos_eps_and_cs2, solve_star_family

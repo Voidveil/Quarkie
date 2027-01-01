@@ -1,4 +1,4 @@
-﻿import os
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np

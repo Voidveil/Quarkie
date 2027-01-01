@@ -1,4 +1,4 @@
-﻿import os
+import os
 import time
 import traceback
 import xml.etree.ElementTree as ET
@@ -11,10 +11,10 @@ from logger_utils import get_quarkie_logger
 
 # Active Mirror Endpoints (CfA Harvard + IDIA South Africa + LIGO GWOSC)
 SESAME_MIRRORS = [
-    ("CfA-Harvard", "https://vizier." + "cfa.harvard.edu/viz-bin/nph-sesame/-ox/?"),
     ("IDIA-Mirror", "https://vizier." + "idia.ac.za/viz-bin/nph-sesame/-ox/?"),
+    ("CfA-Harvard", "https://vizier." + "cfa.harvard.edu/viz-bin/nph-sesame/-ox/?"),
 ]
-VIZIER_ASU_URL = "https://vizier." + "cfa.harvard.edu/viz-bin/asu-tsv"
+VIZIER_ASU_URL = "https://vizier." + "idia.ac.za/viz-bin/asu-tsv"
 GWOSC_API_URL  = "https://www." + "gwosc.org/eventapi/json/GWTC/"
 
 HEADERS = {"User-Agent": "QuarkieAstrophysicsLab/1.0 (Python requests)"}

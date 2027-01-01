@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 from physics_core import solve_star_family, cfl_quark_eos_params
 from cooling_sim import simulate_thermal_cooling
 from gw_waveform import simulate_binary_inspiral

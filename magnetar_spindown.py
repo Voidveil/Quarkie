@@ -1,4 +1,4 @@
-﻿import numpy as np
+import numpy as np
 import pandas as pd
 from physics_core import G, c, M_sun, year_sec
 
