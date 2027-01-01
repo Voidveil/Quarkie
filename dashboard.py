@@ -287,7 +287,7 @@ with tab2:
     with col_3d_l:
         dm_r_3d = float(np.interp(m_3d, stable["Mass_Msun"], stable["DM_Core_Radius_km"])) if "DM_Core_Radius_km" in stable.columns else 0.0
     fig_3d, r_core_km, r_qk_km, r_eq_km, r_pole_km, flat_val, f_kep_3d, shed_3d = build_3d_cutaway_figure(r_3d, m_3d, Delta_MeV, has_crust, spin_hz, dm_core_km=dm_r_3d)
-        st.plotly_chart(fig_3d, width="stretch")
+    st.plotly_chart(fig_3d, width="stretch")
 
     with col_3d_r:
         st.markdown("#### Hartle–Thorne Rotation & Layers")
