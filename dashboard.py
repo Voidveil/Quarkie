@@ -9,6 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
 from physics_core import solve_star_family, G, c, M_sun
+from two_fluid_dm import solve_dm_admixed_quark_star
 from cooling_sim import simulate_thermal_cooling
 from logger_utils import LOG_DIR
 from parallel_engine import run_parallel_batch, get_safe_worker_count
