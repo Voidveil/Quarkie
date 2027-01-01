@@ -237,10 +237,12 @@ st.write("")
 tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
     "📈 Mass–Radius & GW",
     "🪐 3D Interior Cutaway",
+    "🔬 Radial Core Profile",
     "🔥 X-Ray Cooling",
     "🧲 Magnetar Spin-Down",
     "🏝️ Bayesian Island",
     "🔭 Candidate & Optimizer",
+    "🗺️ Celestial Sky Map",
     "📋 Raw Data",
     "📜 Session Logs",
     "🛠️ Debug Area"
@@ -537,6 +539,17 @@ with tab5:
                     st.session_state.M_cool = float(np.clip(m2_g, 0.6, 2.4))
                     st.success(f"Loaded **{m2_g:.2f} M☉** into 3D Cutaway!")
 
+with tab_sky:
+    st.subheader("🗺️ Multi-Messenger Celestial Sky Map (SIMBAD / ATNF / LIGO)")
+    if "cand_catalog" not in st.session_state or "RA_deg" not in st.session_state.cand_catalog.columns:
+        if st.button("📡 Sync Live Sky Coordinates Now", type="primary"):
+            with st.spinner("Resolving J2000 Coordinates via IDIA Mirror..."):
+                st.session_state.cand_catalog = sync_simbad_coordinates(pd.DataFrame(BASE_CANDIDATES))
+                st.session_state.atnf_df = pull_atnf_fastest_pulsars(limit=25)
+                st.rerun()
+    fig_sky = build_celestial_skymap(st.session_state.get("cand_catalog", pd.DataFrame(BASE_CANDIDATES)), st.session_state.get("atnf_df"))
+    st.plotly_chart(fig_sky, width="stretch")
+
 with tab6:
     st.dataframe(df, width="stretch")
     st.download_button("⬇️ Download Current Curve CSV", data=df.to_csv(index=False).encode("utf-8"), file_name="quarkie_custom_curve.csv", mime="text/csv")
@@ -607,4 +620,5 @@ with tab8:
     if not api_dbg_df.empty:
         st.dataframe(api_dbg_df, width="stretch")
     st.text_area("Verbose Debug Output", value=full_debug_text, height=340)
+
 
