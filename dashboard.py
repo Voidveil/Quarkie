@@ -234,19 +234,17 @@ k2.metric("Canonical Radius R(1.4 M☉)", f"{r_14:.2f} km" if not np.isnan(r_14)
 k3.metric("LIGO Tidal Deformability Λ(1.4)", f"{lam_14:.1f}" if not np.isnan(lam_14) else "N/A", "PASS GW170817 (≤ 580)" if (not np.isnan(lam_14) and lam_14 <= 580) else "EXCEEDS LIGO LIMIT", delta_color="normal" if (not np.isnan(lam_14) and lam_14 <= 580) else "inverse")
 k4.metric("Max Sound Speed (cₛ / c)", f"{max_cs:.3f} c", "CAUSAL (cₛ ≤ c)" if causal_ok else "SUPERLUMINAL VIOLATION", delta_color="normal" if causal_ok else "inverse")
 
-st.write("")
-tab1, tab2, tab_rad, tab_gw, tab3, tab_mag, tab4, tab5, tab_sky, tab6, tab7, tab8 = st.tabs([
-    "📈 Mass–Radius & GW",
-    "🪐 3D Interior Cutaway",
-    "🔬 Radial Core Profile",
-    "🔥 X-Ray Cooling",
-    "🧲 Magnetar Spin-Down",
-    "🏝️ Bayesian Island",
-    "🔭 Candidate & Optimizer",
-    "🗺️ Celestial Sky Map",
-    "📋 Raw Data",
-    "📜 Session Logs",
-    "🛠️ Debug Area"
+st.write("")tab1, tab2, tab3, tab_mag, tab4, tab5, tab_sky, tab6, tab7, tab8 = st.tabs([
+    "?? Mass?Radius & GW",
+    "?? 3D Interior Cutaway",
+    "?? X-Ray Cooling",
+    "?? Magnetar Spin-Down",
+    "??? Bayesian Island",
+    "?? Candidate & Optimizer",
+    "??? Celestial Sky Map",
+    "?? Raw Data",
+    "?? Session Logs",
+    "??? Debug Area"
 ])
 
 with tab1:
