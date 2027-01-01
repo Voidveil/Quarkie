@@ -1,0 +1,7 @@
+Model_Name,Matter_Type,B_MeV_fm3,Delta_MeV,ms_MeV,M_max_Msun,R_14_km,Lambda_14,Notes
+MIT-Bag-Classic,Unpaired Strange Quark,57.0,0.0,95.0,2.01,11.02,310.0,Standard unpaired bag model
+CFL-MultiFit,CFL Superconducting Quark,56.0,115.0,95.0,2.24,11.68,425.0,Fits 2.08 M_sun & GW170817
+CFL-HESS-Compact,CFL Strange Quark,54.0,60.0,90.0,2.09,11.35,365.0,Optimized for HESS J1731-347
+SLy4-Hadronic,Nucleonic Neutron Star,,, ,2.05,11.74,295.0,Skyrme nuclear EoS benchmark
+APR4-Hadronic,Nucleonic Neutron Star,,, ,2.21,11.42,260.0,Variational nuclear EoS benchmark
+DD2-Stiff,Relativistic Mean-Field NS,,, ,2.42,13.21,690.0,Stiff hadronic EoS (tension with GW170817)

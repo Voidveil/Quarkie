@@ -7,15 +7,25 @@ import requests
 import numpy as np
 import pandas as pd
 from physics_core import solve_star_family
-from logger_utils import get_quarkie_logger
+from logger_utils import get_quarkie_logger, log_telemetry_event
 
-# Active Mirror Endpoints (CfA Harvard + IDIA South Africa + LIGO GWOSC)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATASETS_DIR = os.path.join(BASE_DIR, "datasets")
+
+# Global Multi-Continent Mirror Endpoints (Africa, Europe, Asia, North America + LIGO GWOSC)
 SESAME_MIRRORS = [
-    ("IDIA-Mirror", "https://vizier." + "idia.ac.za/viz-bin/nph-sesame/-ox/?"),
-    ("CfA-Harvard", "https://vizier." + "cfa.harvard.edu/viz-bin/nph-sesame/-ox/?"),
+    ("IDIA-SouthAfrica", "https://vizier." + "idia.ac.za/viz-bin/nph-sesame/-ox/?"),
+    ("CDS-Strasbourg-EU", "https://cdsweb." + "u-strasbg.fr/viz-bin/nph-sesame/-ox/?"),
+    ("NAOJ-Tokyo-JP", "https://vizier." + "nao.ac.jp/viz-bin/nph-sesame/-ox/?"),
+    ("CfA-Harvard-US", "https://vizier." + "cfa.harvard.edu/viz-bin/nph-sesame/-ox/?"),
 ]
-VIZIER_ASU_URL = "https://vizier." + "idia.ac.za/viz-bin/asu-tsv"
-GWOSC_API_URL  = "https://www." + "gwosc.org/eventapi/json/GWTC/"
+VIZIER_MIRRORS = [
+    ("ATNF-VizieR-IDIA", "https://vizier." + "idia.ac.za/viz-bin/asu-tsv"),
+    ("ATNF-VizieR-CDS-EU", "https://vizier." + "cds.unistra.fr/viz-bin/asu-tsv"),
+    ("ATNF-VizieR-NAOJ-JP", "https://vizier." + "nao.ac.jp/viz-bin/asu-tsv"),
+    ("ATNF-VizieR-CfA-US", "https://vizier." + "cfa.harvard.edu/viz-bin/asu-tsv"),
+]
+GWOSC_API_URL = "https://www." + "gwosc.org/eventapi/json/GWTC/"
 
 HEADERS = {"User-Agent": "QuarkieAstrophysicsLab/1.0 (Python requests)"}
 
@@ -141,8 +151,70 @@ def sync_simbad_coordinates(catalog_df, logger=None, debug_records=None):
     df["Simbad_Type"] = otype_list
     return df
 
+REQUIRED_CATALOG_COLS = [
+    "Name", "Mass_Msun", "Mass_Err_Plus", "Mass_Err_Minus",
+    "Radius_km", "Radius_Err_Plus", "Radius_Err_Minus",
+]
+
+
+def validate_candidate_catalog(df):
+    """Validates and normalizes a user-uploaded compact-object observational CSV catalog."""
+    if df is None or df.empty:
+        return pd.DataFrame(), ["Uploaded catalog is empty."]
+    missing = [col for col in REQUIRED_CATALOG_COLS if col not in df.columns]
+    if missing:
+        return pd.DataFrame(), [f"Missing required columns: {', '.join(missing)}"]
+
+    clean = df.copy()
+    numeric_cols = [
+        "Mass_Msun", "Mass_Err_Plus", "Mass_Err_Minus",
+        "Radius_km", "Radius_Err_Plus", "Radius_Err_Minus",
+        "Lambda_Obs", "Lambda_Max", "Age_yr", "Temp_K", "RA_deg", "Dec_deg",
+    ]
+    for col in numeric_cols:
+        if col in clean.columns:
+            clean[col] = pd.to_numeric(clean[col], errors="coerce")
+        else:
+            clean[col] = np.nan
+
+    for text_col, default_val in [
+        ("Category", "Custom Lab Target"),
+        ("Instrument", "User Upload"),
+        ("Simbad_ID", ""),
+    ]:
+        if text_col not in clean.columns:
+            clean[text_col] = default_val
+        else:
+            clean[text_col] = clean[text_col].fillna(default_val).astype(str)
+
+    clean = clean.dropna(subset=["Name", "Mass_Msun", "Radius_km"]).reset_index(drop=True)
+    if clean.empty:
+        return pd.DataFrame(), ["No valid rows remain after parsing numeric Mass_Msun and Radius_km."]
+    return clean, []
+
+
+def load_local_dataset(kind):
+    """Loads curated local fallback/reference datasets from datasets/ or project root."""
+    candidates_map = {
+        "candidates_base": [os.path.join(BASE_DIR, "candidates_catalog.csv")],
+        "candidates_extended": [os.path.join(DATASETS_DIR, "extended_candidates.csv")],
+        "atnf": [
+            os.path.join(BASE_DIR, "live_atnf_pulsars.csv"),
+            os.path.join(DATASETS_DIR, "atnf_millisecond_pulsars.csv"),
+        ],
+        "ligo": [os.path.join(BASE_DIR, "live_ligo_mergers.csv")],
+        "eos_benchmarks": [os.path.join(DATASETS_DIR, "eos_benchmarks.csv")],
+    }
+    for path in candidates_map.get(kind, []):
+        if os.path.isfile(path):
+            return pd.read_csv(path)
+    if kind in ("candidates_base", "candidates_extended"):
+        return pd.DataFrame(BASE_CANDIDATES)
+    return pd.DataFrame()
+
+
 def pull_atnf_fastest_pulsars(limit=20, logger=None, debug_records=None):
-    """Pulls fastest millisecond pulsars from ATNF Catalogue via CfA Harvard VizieR mirror."""
+    """Pulls fastest millisecond pulsars from ATNF Catalogue via VizieR mirrors with local fallback."""
     params = {
         "-source": "B/psr/psr",
         "-out": "PSRJ,RAJ,DEJ,P0,P1,Dist,Age,BSurf",
@@ -150,49 +222,59 @@ def pull_atnf_fastest_pulsars(limit=20, logger=None, debug_records=None):
         "-sort": "+P0",
         "P0": ">0"
     }
-    t0 = time.perf_counter()
-    try:
-        r = requests.get(VIZIER_ASU_URL, params=params, headers=HEADERS, timeout=15)
-        ms = round((time.perf_counter() - t0) * 1000, 1)
-        r.raise_for_status()
-        lines = [ln for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
-        # Find header line containing PSRJ
-        hdr_idx = next(i for i, ln in enumerate(lines) if "PSRJ" in ln)
-        cols = [c.strip() for c in lines[hdr_idx].split("\t")]
-        # Skip unit and dashed separator lines right below header
-        data_rows = []
-        for ln in lines[hdr_idx + 1:]:
-            if set(ln.replace("\t", "").strip()) <= {"-", " "}:
-                continue
-            parts = [p.strip() for p in ln.split("\t")]
-            if len(parts) == len(cols) and parts[0].startswith("J"):
-                data_rows.append(parts)
+    for mirror_name, mirror_url in VIZIER_MIRRORS:
+        t0 = time.perf_counter()
+        try:
+            r = requests.get(mirror_url, params=params, headers=HEADERS, timeout=15)
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            r.raise_for_status()
+            lines = [ln for ln in r.text.splitlines() if ln.strip() and not ln.startswith("#")]
+            hdr_idx = next(i for i, ln in enumerate(lines) if "PSRJ" in ln)
+            cols = [c.strip() for c in lines[hdr_idx].split("\t")]
+            data_rows = []
+            for ln in lines[hdr_idx + 1:]:
+                if set(ln.replace("\t", "").strip()) <= {"-", " "}:
+                    continue
+                parts = [p.strip() for p in ln.split("\t")]
+                if len(parts) == len(cols) and parts[0].startswith("J"):
+                    data_rows.append(parts)
 
-        df = pd.DataFrame(data_rows, columns=cols)
-        df["P0_sec"] = pd.to_numeric(df["P0"], errors="coerce")
-        df["Spin_Freq_Hz"] = 1.0 / df["P0_sec"]
+            df = pd.DataFrame(data_rows, columns=cols)
+            df["P0_sec"] = pd.to_numeric(df["P0"], errors="coerce")
+            df["Spin_Freq_Hz"] = 1.0 / df["P0_sec"]
+            if debug_records is not None:
+                debug_records.append({
+                    "Source": mirror_name, "Status": r.status_code, "Latency_ms": ms,
+                    "Content_Type": r.headers.get("Content-Type", ""), "URL": r.url,
+                    "Raw_Preview": f"Parsed {len(df)} pulsars | Top: {df.iloc[0]['PSRJ']} ({df.iloc[0]['Spin_Freq_Hz']:.1f} Hz)"
+                })
+            if logger:
+                logger.info(f"{mirror_name}: Pulled {len(df)} fastest pulsars (Top: {df.iloc[0]['PSRJ']} at {df.iloc[0]['Spin_Freq_Hz']:.1f} Hz)")
+            log_telemetry_event("API", f"ATNF pull succeeded via {mirror_name}", {"count": len(df), "latency_ms": ms})
+            return df
+        except Exception as exc:
+            ms = round((time.perf_counter() - t0) * 1000, 1)
+            if debug_records is not None:
+                debug_records.append({
+                    "Source": mirror_name, "Status": "ERROR", "Latency_ms": ms,
+                    "Content_Type": "N/A", "URL": mirror_url, "Raw_Preview": str(exc)
+                })
+            if logger:
+                logger.warning(f"{mirror_name} error: {exc}")
+
+    fallback_df = load_local_dataset("atnf").head(limit)
+    if not fallback_df.empty:
         if debug_records is not None:
             debug_records.append({
-                "Source": "ATNF-VizieR-CfA", "Status": r.status_code, "Latency_ms": ms,
-                "Content_Type": r.headers.get("Content-Type", ""), "URL": r.url,
-                "Raw_Preview": f"Parsed {len(df)} pulsars | Top: {df.iloc[0]['PSRJ']} ({df.iloc[0]['Spin_Freq_Hz']:.1f} Hz)"
+                "Source": "ATNF-Local-Dataset", "Status": "FALLBACK", "Latency_ms": 0.0,
+                "Content_Type": "text/csv", "URL": "datasets/atnf_millisecond_pulsars.csv",
+                "Raw_Preview": f"Loaded {len(fallback_df)} cached pulsars"
             })
-        if logger:
-            logger.info(f"ATNF/VizieR (CfA Mirror): Pulled {len(df)} fastest pulsars (Top: {df.iloc[0]['PSRJ']} at {df.iloc[0]['Spin_Freq_Hz']:.1f} Hz)")
-        return df
-    except Exception as exc:
-        ms = round((time.perf_counter() - t0) * 1000, 1)
-        if debug_records is not None:
-            debug_records.append({
-                "Source": "ATNF-VizieR-CfA", "Status": "ERROR", "Latency_ms": ms,
-                "Content_Type": "N/A", "URL": VIZIER_ASU_URL, "Raw_Preview": str(exc)
-            })
-        if logger:
-            logger.warning(f"ATNF/VizieR error: {exc}")
-        return pd.DataFrame()
+        log_telemetry_event("API", "ATNF offline fallback used", {"count": len(fallback_df)}, level="WARNING")
+    return fallback_df
 
 def pull_ligo_compact_mergers(logger=None, debug_records=None):
-    """Pulls real binary merger events with sub-2.8 M_sun components from LIGO GWOSC."""
+    """Pulls real binary merger events with sub-2.8 M_sun components from LIGO GWOSC with local fallback."""
     t0 = time.perf_counter()
     try:
         r = requests.get(GWOSC_API_URL, headers=HEADERS, timeout=15)
@@ -221,6 +303,7 @@ def pull_ligo_compact_mergers(logger=None, debug_records=None):
             })
         if logger:
             logger.info(f"LIGO GWOSC API: Pulled {len(df)} compact merger events")
+        log_telemetry_event("API", "LIGO GWOSC pull succeeded", {"count": len(df), "latency_ms": ms})
         return df
     except Exception as exc:
         ms = round((time.perf_counter() - t0) * 1000, 1)
@@ -231,14 +314,25 @@ def pull_ligo_compact_mergers(logger=None, debug_records=None):
             })
         if logger:
             logger.warning(f"LIGO GWOSC error: {exc}")
-        return pd.DataFrame()
+        fallback_df = load_local_dataset("ligo")
+        if not fallback_df.empty:
+            if debug_records is not None:
+                debug_records.append({
+                    "Source": "LIGO-Local-Dataset", "Status": "FALLBACK", "Latency_ms": 0.0,
+                    "Content_Type": "text/csv", "URL": "live_ligo_mergers.csv",
+                    "Raw_Preview": f"Loaded {len(fallback_df)} cached mergers"
+                })
+            log_telemetry_event("API", "LIGO GWOSC offline fallback used", {"count": len(fallback_df)}, level="WARNING")
+        return fallback_df
 
 def evaluate_model_against_candidates(B_MeV, Delta_MeV, ms_MeV, has_crust=False, catalog_df=None):
     if catalog_df is None:
         catalog_df = pd.DataFrame(BASE_CANDIDATES)
 
     df_eos = solve_star_family(B_MeV, Delta_MeV, ms_MeV, num_points=70)
-    stable = df_eos[df_eos["Stable"]].copy()
+    stable = df_eos[df_eos["Stable"]].copy() if not df_eos.empty else pd.DataFrame()
+    if stable.empty:
+        return pd.DataFrame(), 999.0, 0.0, 0.0
     if has_crust:
         stable["Radius_km"] += 0.15
 

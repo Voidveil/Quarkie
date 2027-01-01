@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import platform
@@ -11,12 +12,19 @@ import plotly.express as px
 from physics_core import solve_star_family, G, c, M_sun
 from two_fluid_dm import solve_dm_admixed_quark_star
 from cooling_sim import simulate_thermal_cooling
-from logger_utils import LOG_DIR
+from magnetar_spindown import simulate_magnetar_spindown
+from gw_waveform import simulate_binary_inspiral
+from interior_profile import compute_radial_interior_profile
+from sky_map import build_celestial_skymap
+from report_exporter import generate_latex_report, generate_pdf_report
+from logger_utils import LOG_DIR, log_telemetry_event, list_recent_logs, read_log_tail
 from parallel_engine import run_parallel_batch, get_safe_worker_count
 from candidate_tester import (
     BASE_CANDIDATES, sync_simbad_coordinates, pull_atnf_fastest_pulsars,
-    pull_ligo_compact_mergers, evaluate_model_against_candidates
+    pull_ligo_compact_mergers, evaluate_model_against_candidates, load_local_dataset,
+    validate_candidate_catalog
 )
+from provenance import build_experiment_snapshot, parse_experiment_snapshot
 from inverse_optimizer import run_inverse_chi2_optimizer
 
 st.set_page_config(page_title="Quarkie Lab | Exotic Star Simulator", page_icon="⚛️", layout="wide", initial_sidebar_state="expanded")
@@ -63,9 +71,10 @@ if "session_logs" not in st.session_state:
 if "last_sig" not in st.session_state:
     st.session_state.last_sig = None
 
-def append_log(level, msg):
+def append_log(level, msg, payload=None):
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     st.session_state.session_logs.append(f"{ts} | {level:<7} | {msg}")
+    log_telemetry_event(level, msg, payload=payload)
 
 def set_preset(name, b, d, ms, m_target, crust=False, spin=0.0):
     st.session_state.B_val = float(b)
@@ -191,13 +200,37 @@ with st.sidebar:
     has_crust = st.toggle("Include Thin Nuclear Crust (~150 m)", key="crust_val")
     st.divider()
     st.subheader("Dark-Matter Core Admixture")
-    has_dm = st.toggle("Enable Two-Fluid Dark Matter Core", value=False)
-    dm_pct = st.slider("Dark Matter Mass Fraction (%)", 1.0, 15.0, 5.0, step=0.5, disabled=not has_dm)
-    m_chi_gev = st.slider("DM Fermion Mass m_χ (GeV)", 1.0, 100.0, 10.0, step=1.0, disabled=not has_dm)
+    has_dm = st.toggle("Enable Two-Fluid Dark Matter Core", value=st.session_state.get("has_dm_val", False))
+    dm_pct = st.slider("Dark Matter Mass Fraction (%)", 1.0, 15.0, st.session_state.get("dm_pct_val", 5.0), step=0.5, disabled=not has_dm)
+    m_chi_gev = st.slider("DM Fermion Mass m_χ (GeV)", 1.0, 100.0, st.session_state.get("m_chi_val", 10.0), step=1.0, disabled=not has_dm)
+
+    st.divider()
+    st.subheader("Lab Snapshot Import (.json)")
+    snap_file = st.file_uploader("Restore Experiment Snapshot", type=["json"], key="snap_uploader")
+    if snap_file is not None and st.button("📥 Apply Loaded Snapshot", width="stretch"):
+        try:
+            loaded_p = parse_experiment_snapshot(snap_file.getvalue().decode("utf-8"))
+            st.session_state.B_val = loaded_p["B_MeV"]
+            st.session_state.D_val = loaded_p["Delta_MeV"]
+            st.session_state.ms_val = loaded_p["ms_MeV"]
+            st.session_state.M_cool = loaded_p["M_cool"]
+            st.session_state.spin_hz = loaded_p["spin_hz"]
+            st.session_state.crust_val = loaded_p["has_crust"]
+            st.session_state.has_dm_val = loaded_p["has_dm"]
+            st.session_state.dm_pct_val = loaded_p["dm_pct"]
+            st.session_state.m_chi_val = loaded_p["m_chi_gev"]
+            append_log("IMPORT", f"Restored snapshot: B={loaded_p['B_MeV']}, Delta={loaded_p['Delta_MeV']}, ms={loaded_p['ms_MeV']}")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Snapshot import failed: {exc}")
 
 df = solve_dm_admixed_quark_star(B_MeV, Delta_MeV, ms_MeV, dm_fraction_pct=(dm_pct if has_dm else 0.0), m_chi_GeV=m_chi_gev, num_points=65)
-stable = df[df["Stable"]].copy()
-unstable = df[~df["Stable"]].copy()
+stable = df[df["Stable"]].copy() if not df.empty else pd.DataFrame()
+unstable = df[~df["Stable"]].copy() if not df.empty else pd.DataFrame()
+
+if stable.empty:
+    st.error("No stable relativistic star configurations found for the selected EoS parameters. Try lowering B or Dark Matter fraction.")
+    st.stop()
 
 if has_crust:
     stable["Radius_km"] += 0.15
@@ -216,15 +249,16 @@ if m_max_static >= 1.4:
 else:
     r_14, lam_14 = np.nan, np.nan
 
-current_sig = (B_MeV, Delta_MeV, ms_MeV, M_cool, spin_hz, has_crust)
+current_sig = (B_MeV, Delta_MeV, ms_MeV, M_cool, spin_hz, has_crust, has_dm, dm_pct if has_dm else 0.0, m_chi_gev if has_dm else 0.0)
 if st.session_state.last_sig != current_sig:
     st.session_state.last_sig = current_sig
     lam_txt = f"{lam_14:.1f}" if not np.isnan(lam_14) else "N/A"
     r14_txt = f"{r_14:.2f} km" if not np.isnan(r_14) else "N/A"
     append_log(
         "SOLVE",
-        f"B={B_MeV}, Delta={Delta_MeV}, ms={ms_MeV}, Spin={spin_hz} Hz, Crust={has_crust} "
-        f"=> M_max={m_max:.3f} M_sun, R(1.4)={r14_txt}, Lambda(1.4)={lam_txt}"
+        f"B={B_MeV}, Delta={Delta_MeV}, ms={ms_MeV}, Spin={spin_hz} Hz, Crust={has_crust}, DM={dm_pct if has_dm else 0.0}% "
+        f"=> M_max={m_max:.3f} M_sun, R(1.4)={r14_txt}, Lambda(1.4)={lam_txt}",
+        payload={"B": B_MeV, "Delta": Delta_MeV, "ms": ms_MeV, "M_max": round(float(m_max), 4)}
     )
 
 st.markdown("## 🌌 Quarkie: Exotic Degenerate Star & Stability Workbench")
@@ -236,16 +270,16 @@ k4.metric("Max Sound Speed (cₛ / c)", f"{max_cs:.3f} c", "CAUSAL (cₛ ≤ c)"
 
 st.write("")
 tab1, tab2, tab3, tab_mag, tab4, tab5, tab_sky, tab6, tab7, tab8 = st.tabs([
-    "?? Mass?Radius & GW",
-    "?? 3D Interior Cutaway",
-    "?? X-Ray Cooling",
-    "?? Magnetar Spin-Down",
-    "??? Bayesian Island",
-    "?? Candidate & Optimizer",
-    "??? Celestial Sky Map",
-    "?? Raw Data",
-    "?? Session Logs",
-    "??? Debug Area"
+    "📈 Mass–Radius & GW",
+    "🪐 3D Interior Cutaway",
+    "❄️ X-Ray Cooling",
+    "🧲 Magnetar Spin-Down",
+    "🏝️ Bayesian Island",
+    "🔭 Candidate & Optimizer",
+    "🗺️ Celestial Sky Map",
+    "📄 Raw Data & Export",
+    "📋 Session Logs",
+    "🛠️ Debug Area"
 ])
 
 with tab1:
@@ -275,6 +309,15 @@ with tab1:
         fig_lam.update_layout(title="Gravitational-Wave Tidal Deformability (Λ)", xaxis_title="Mass M (Solar Masses, M☉)", yaxis_title="Tidal Deformability Λ (Log Scale)", xaxis=dict(range=[0.4, 2.6], gridcolor="#1e293b"), yaxis=dict(type="log", range=[0, 4.3], gridcolor="#1e293b"), template="plotly_dark", paper_bgcolor="#111827", plot_bgcolor="#0b0f19", height=500, legend=dict(orientation="h", y=-0.22))
         st.plotly_chart(fig_lam, width="stretch")
 
+    with st.expander("🌊 Binary Merger Gravitational-Wave Inspiral & 5PN Tidal Phase Shift", expanded=False):
+        lam_gw = float(lam_14) if not np.isnan(lam_14) else 250.0
+        gw_sim_df = simulate_binary_inspiral(1.4, 1.4, lambda_qs=lam_gw, lambda_ns=750.0, dist_mpc=40.0, n_pts=1000)
+        fig_gw = go.Figure()
+        fig_gw.add_trace(go.Scatter(x=gw_sim_df["Time_s"], y=gw_sim_df["Strain_QuarkStar"], mode="lines", name=f"Quark Star Binary (Λ={lam_gw:.0f})", line=dict(color="#10b981", width=2)))
+        fig_gw.add_trace(go.Scatter(x=gw_sim_df["Time_s"], y=gw_sim_df["Strain_HadronicNS"], mode="lines", name="Hadronic NS Reference (Λ=750)", line=dict(color="#f43f5e", width=1.5, dash="dot")))
+        fig_gw.update_layout(title=f"GW170817-like Chirp Strain h+(t) at 40 Mpc (ΔΦ_tidal = {gw_sim_df['Phase_Offset_rad'].iloc[-1]:.2f} rad)", xaxis_title="Time to Merger (s)", yaxis_title="Strain h+", template="plotly_dark", paper_bgcolor="#111827", plot_bgcolor="#0b0f19", height=320)
+        st.plotly_chart(fig_gw, width="stretch")
+
 with tab2:
     st.subheader("🪐 Hartle–Thorne 3D Relativistic Quark Star Cutaway")
     m_3d = min(M_cool, m_max_static)
@@ -286,8 +329,8 @@ with tab2:
     col_3d_l, col_3d_r = st.columns([2.2, 1])
     with col_3d_l:
         dm_r_3d = float(np.interp(m_3d, stable["Mass_Msun"], stable["DM_Core_Radius_km"])) if "DM_Core_Radius_km" in stable.columns else 0.0
-    fig_3d, r_core_km, r_qk_km, r_eq_km, r_pole_km, flat_val, f_kep_3d, shed_3d = build_3d_cutaway_figure(r_3d, m_3d, Delta_MeV, has_crust, spin_hz, dm_core_km=dm_r_3d)
-    st.plotly_chart(fig_3d, width="stretch")
+        fig_3d, r_core_km, r_qk_km, r_eq_km, r_pole_km, flat_val, f_kep_3d, shed_3d = build_3d_cutaway_figure(r_3d, m_3d, Delta_MeV, has_crust, spin_hz, dm_core_km=dm_r_3d)
+        st.plotly_chart(fig_3d, width="stretch")
 
     with col_3d_r:
         st.markdown("#### Hartle–Thorne Rotation & Layers")
@@ -299,6 +342,21 @@ with tab2:
         * **🟢 CFL Superconducting Mantle (`{r_core_km:.2f} – {r_qk_km:.2f} km`):** Cooper-paired superfluid (`Δ = {Delta_MeV:.1f} MeV`).
         * **🔵 Surface (`{r_qk_km:.2f} – {r_eq_km:.2f} km`):** {"Thin normal-matter crust (~150 m)." if has_crust else "Bare quark surface."}
         """)
+
+    with st.expander("📐 Radial Interior Structure Profile P(r), ρ(r), m(r)", expanded=False):
+        prof_df, _, _ = compute_radial_interior_profile(m_3d, B_MeV, Delta_MeV, ms_MeV, has_crust=has_crust)
+        if not prof_df.empty:
+            fig_prof = go.Figure()
+            fig_prof.add_trace(go.Scatter(x=prof_df["Radius_km"], y=prof_df["Density_g_cm3"], mode="lines", name="Density ρ(r) (g/cm³)", line=dict(color="#f59e0b", width=2.5)))
+            fig_prof.add_trace(go.Scatter(x=prof_df["Radius_km"], y=prof_df["Enclosed_Mass_Msun"], mode="lines", name="Enclosed Mass m(r) (M☉)", yaxis="y2", line=dict(color="#38bdf8", width=2.5)))
+            fig_prof.update_layout(
+                title=f"Radial Interior Profile for {m_3d:.2f} M☉",
+                xaxis_title="Radial Coordinate r (km)",
+                yaxis=dict(title="Density (g/cm³)", type="log", gridcolor="#1e293b"),
+                yaxis2=dict(title="Enclosed Mass (M☉)", overlaying="y", side="right"),
+                template="plotly_dark", paper_bgcolor="#111827", plot_bgcolor="#0b0f19", height=320
+            )
+            st.plotly_chart(fig_prof, width="stretch")
 
 with tab3:
     age, T_s, L_x, m_used, r_used = simulate_thermal_cooling(M_cool, B_MeV, Delta_MeV, ms_MeV)
@@ -454,8 +512,38 @@ with tab5:
                 st.session_state.setdefault("api_debug", []).extend(dbg_list)
                 append_log("API", f"Pulled {len(st.session_state.gw_df)} compact merger events")
 
-    if "cand_catalog" not in st.session_state:
-        st.session_state.cand_catalog = pd.DataFrame(BASE_CANDIDATES)
+    c_ds1, c_ds2 = st.columns([2, 1])
+    with c_ds1:
+        cat_mode = st.radio(
+            "Observational Dataset:",
+            ["Base 6-Target Benchmark", "Extended 10-Target Catalog", "Custom Uploaded CSV"],
+            horizontal=True
+        )
+    with c_ds2:
+        if st.button("📂 Load Cached Offline Datasets", width="stretch"):
+            st.session_state.atnf_df = load_local_dataset("atnf")
+            st.session_state.gw_df = load_local_dataset("ligo")
+            append_log("DATASET", "Loaded local cached ATNF & LIGO datasets")
+
+    if cat_mode == "Custom Uploaded CSV":
+        custom_csv = st.file_uploader("Upload Observational Catalog (.csv)", type=["csv"], key="custom_cat_upload")
+        if custom_csv is not None:
+            raw_custom = pd.read_csv(custom_csv)
+            clean_custom, errs = validate_candidate_catalog(raw_custom)
+            if errs:
+                st.error("; ".join(errs))
+                st.session_state.cand_catalog = pd.DataFrame(BASE_CANDIDATES)
+            else:
+                st.session_state.cand_catalog = clean_custom
+                st.success(f"Loaded {len(clean_custom)} custom targets.")
+        elif "cand_catalog" not in st.session_state:
+            st.session_state.cand_catalog = pd.DataFrame(BASE_CANDIDATES)
+    elif "cand_catalog" not in st.session_state or st.session_state.get("cat_mode") != cat_mode:
+        st.session_state.cat_mode = cat_mode
+        if "Extended" in cat_mode:
+            st.session_state.cand_catalog = load_local_dataset("candidates_extended")
+        else:
+            st.session_state.cand_catalog = pd.DataFrame(BASE_CANDIDATES)
 
     cat_df = st.session_state.cand_catalog
     report_df, total_chi2, m_pk, f_kep = evaluate_model_against_candidates(
@@ -551,8 +639,28 @@ with tab_sky:
     st.plotly_chart(fig_sky, width="stretch")
 
 with tab6:
+    st.subheader("📄 Raw EoS Curve Data & Publication Export")
     st.dataframe(df, width="stretch")
-    st.download_button("⬇️ Download Current Curve CSV", data=df.to_csv(index=False).encode("utf-8"), file_name="quarkie_custom_curve.csv", mime="text/csv")
+    c_exp1, c_exp2, c_exp3, c_exp4 = st.columns(4)
+    with c_exp1:
+        st.download_button("⬇️ Curve CSV", data=df.to_csv(index=False).encode("utf-8"), file_name="quarkie_custom_curve.csv", mime="text/csv", width="stretch")
+    with c_exp2:
+        tex_str = generate_latex_report(B_MeV, Delta_MeV, ms_MeV, spin_hz, has_crust, m_max, r_14, lam_14, max_cs, total_chi2, f_kep, report_df)
+        st.download_button("📝 LaTeX (.tex)", data=tex_str.encode("utf-8"), file_name="quarkie_manuscript.tex", mime="text/plain", width="stretch")
+    with c_exp3:
+        pdf_bytes = generate_pdf_report(B_MeV, Delta_MeV, ms_MeV, spin_hz, has_crust, m_max, r_14, lam_14, max_cs, total_chi2, f_kep, stable, report_df)
+        st.download_button("📑 Summary (.pdf)", data=pdf_bytes, file_name="quarkie_summary.pdf", mime="application/pdf", width="stretch")
+    with c_exp4:
+        snap_dict = build_experiment_snapshot(
+            B_MeV, Delta_MeV, ms_MeV, M_cool, spin_hz, has_crust, has_dm, dm_pct, m_chi_gev,
+            m_max, r_14, lam_14, max_cs, causal_ok, total_chi2, f_kep, report_df
+        )
+        st.download_button("🧬 Snapshot (.json)", data=json.dumps(snap_dict, indent=2).encode("utf-8"), file_name="quarkie_snapshot.json", mime="application/json", width="stretch")
+
+    with st.expander("📊 Reference EoS Benchmark Dataset (datasets/eos_benchmarks.csv)", expanded=False):
+        eos_bench_df = load_local_dataset("eos_benchmarks")
+        if not eos_bench_df.empty:
+            st.dataframe(eos_bench_df, width="stretch")
 
 with tab7:
     st.subheader("Session Diagnostic & Physics Telemetry Log")
@@ -561,7 +669,7 @@ with tab7:
     with c_log1:
         st.download_button("⬇️ Download Session Log (.log)", data=log_text.encode("utf-8"), file_name=f"quarkie_dashboard_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log", mime="text/plain", width="stretch")
     with c_log2:
-        if st.button("💾 Save Log to W:\\Ai Arena\\Quarkie\\logs", width="stretch"):
+        if st.button("💾 Save Session Log to logs/", width="stretch"):
             out_file = os.path.join(LOG_DIR, f"quarkie_dashboard_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log")
             with open(out_file, "w", encoding="utf-8") as f:
                 f.write(log_text + "\n")
@@ -570,7 +678,16 @@ with tab7:
         if st.button("🗑️ Clear Session Log", width="stretch"):
             st.session_state.session_logs = []
             st.rerun()
-    st.text_area("Live Log Stream", value=log_text, height=380)
+    st.text_area("Live Log Stream", value=log_text, height=300)
+
+    recent_logs = list_recent_logs(limit=15)
+    if recent_logs:
+        with st.expander("🗂️ Persisted Log Files in logs/ (Session & Telemetry)", expanded=False):
+            logs_df = pd.DataFrame(recent_logs)
+            st.dataframe(logs_df[["File", "Size_KB", "Modified"]], width="stretch")
+            picked_log = st.selectbox("Inspect Log File:", [r["File"] for r in recent_logs])
+            picked_path = next(r["Path"] for r in recent_logs if r["File"] == picked_log)
+            st.code(read_log_tail(picked_path, max_lines=80), language="text")
 
 with tab8:
     st.subheader("🛠️ System Diagnostics, API Telemetry & Debug Log")

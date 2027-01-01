@@ -33,6 +33,16 @@
 
 ---
 
+## Support the Project
+
+If you find **Quarkie** useful for your research, teaching, or exploration of relativistic astrophysics, please consider supporting continued development:
+
+[![Support on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/keegan666)
+
+* **Ko-fi:** [https://ko-fi.com/keegan666](https://ko-fi.com/keegan666) — Every contribution helps keep Quarkie open-source, lab-ready, and actively maintained.
+
+---
+
 ## License
 
 This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
