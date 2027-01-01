@@ -81,3 +81,27 @@ if __name__ == "__main__":
     print(best.to_string())
     print("\n=== FULL 6-CANDIDATE SCORECARD AT OPTIMAL FIT ===")
     print(report_df.to_string(index=False))
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2))
+    for g in sorted(opt_df["Generation"].unique()):
+        sub = opt_df[opt_df["Generation"] == g]
+        ax1.scatter(sub["B_MeV"], sub["Delta_MeV"], label=f"Gen {g} (min chi2={sub['Total_Chi2'].min():.2f})", alpha=0.75, s=30)
+    ax1.scatter(best["B_MeV"], best["Delta_MeV"], color="red", marker="*", s=240, edgecolor="k", label=f"Global Best (chi2={best['Total_Chi2']:.2f})")
+    ax1.set_title("Inverse Chi-Squared Convergence in (B, Delta) Space")
+    ax1.set_xlabel("MIT Bag Constant B (MeV/fm^3)")
+    ax1.set_ylabel("CFL Pairing Gap Delta (MeV)")
+    ax1.grid(True, alpha=0.3)
+    ax1.legend()
+
+    gen_best = opt_df.groupby("Generation")["Total_Chi2"].min()
+    ax2.plot(gen_best.index, gen_best.values, marker="o", lw=2.5, color="#10b981")
+    ax2.set_title("Minimum Multi-Candidate Chi-Squared Across Generations")
+    ax2.set_xlabel("Evolutionary Generation")
+    ax2.set_ylabel("Best Total Chi-Squared (6 Astronomical Targets)")
+    ax2.set_xticks(gen_best.index)
+    ax2.grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig("quarkie_optimizer_convergence.png", dpi=200)
+    logger.info("Saved quarkie_optimizer_convergence.png")
+

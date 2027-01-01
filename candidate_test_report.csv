@@ -1,0 +1,7 @@
+Candidate,Category,Obs_Mass_Msun,Obs_Radius_km,Model_Radius_km,Model_Lambda,Sigma_Deviation,Verdict
+HESS J1731-347 (XMMU J173203.3-344518),Primary Strange-Star Candidate,0.77 (+0.2/-0.17),10.40 (+0.86/-0.78),9.68,11109.8,0.92,STRONG MATCH (<=1 sigma)
+PSR J0740+6620,2-Solar-Mass Upper Limit Anchor,2.08 (+0.07/-0.07),12.39 (+1.3/-0.98),12.55,63.1,0.12,STRONG MATCH (<=1 sigma)
+PSR J0437-4715,Nearest Millisecond Pulsar,1.42 (+0.037/-0.037),11.36 (+0.95/-0.63),11.6,635.7,0.25,STRONG MATCH (<=1 sigma)
+PSR J0030+0451,Canonical 1.4 M_sun Pulsar,1.44 (+0.15/-0.14),13.02 (+1.24/-1.06),11.65,584.8,1.29,COMPATIBLE (<=2 sigma)
+GW170817 (Canonical 1.4 M_sun),Binary Merger Tidal Constraint,1.40 (+0.06/-0.06),11.90 (+1.4/-1.4),11.56,677.3,1.05,TENSION (>2 sigma)
+3C 58 (PSR J0205+6449),Rapid-Cooling Exotic Candidate,1.40 (+0.25/-0.25),11.00 (+1.5/-1.5),11.56,677.3,0.37,STRONG MATCH (<=1 sigma)
