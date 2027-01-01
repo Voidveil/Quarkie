@@ -90,7 +90,7 @@ def compute_hartle_thorne(R_km, M_sol, spin_hz):
     mass_boost = 1.0 + 0.18 * (shed_ratio ** 2)
     return r_eq, r_pole, flat, f_kepler, shed_ratio, mass_boost
 
-def build_3d_cutaway_figure(R_km, M_sol, Delta_MeV, has_crust, spin_hz):
+def build_3d_cutaway_figure(R_km, M_sol, Delta_MeV, has_crust, spin_hz, dm_core_km=0.0):
     r_eq, r_pole, flat, f_kep, shed_ratio, _ = compute_hartle_thorne(R_km, M_sol, spin_hz)
     sx = r_eq / max(R_km, 0.1)
     sz = r_pole / max(R_km, 0.1)
@@ -127,7 +127,12 @@ def build_3d_cutaway_figure(R_km, M_sol, Delta_MeV, has_crust, spin_hz):
             hovertemplate=f"<b>{name}</b><extra></extra>"
         ))
 
-    if r_core > 0.2:
+    if dm_core_km > 0.15:
+        add_octant_shell(dm_core_km, f"Dark-Matter Fermion Core (0–{dm_core_km*sx:.2f} km)", "#a855f7", opacity=1.0)
+        for ang in [0.0, 1.5 * np.pi]:
+            add_cut_plane(0.0, dm_core_km, ang, "DM Core Cross-Section", "#7e22ce")
+
+    if r_core > max(0.2, dm_core_km + 0.1):
         add_octant_shell(r_core, f"Strange Quark Core (0–{r_core*sx:.2f} km)", "#f59e0b", opacity=0.98)
         for ang in [0.0, 1.5 * np.pi]:
             add_cut_plane(0.0, r_core, ang, "Core Cross-Section", "#d97706")
@@ -183,8 +188,13 @@ with st.sidebar:
     M_cool = st.slider("Target Star Mass (M☉)", 0.6, 2.4, key="M_cool", step=0.05)
     spin_hz = st.slider("Hartle–Thorne Spin f (Hz)", 0.0, 800.0, key="spin_hz", step=5.0)
     has_crust = st.toggle("Include Thin Nuclear Crust (~150 m)", key="crust_val")
+    st.divider()
+    st.subheader("Dark-Matter Core Admixture")
+    has_dm = st.toggle("Enable Two-Fluid Dark Matter Core", value=False)
+    dm_pct = st.slider("Dark Matter Mass Fraction (%)", 1.0, 15.0, 5.0, step=0.5, disabled=not has_dm)
+    m_chi_gev = st.slider("DM Fermion Mass m_χ (GeV)", 1.0, 100.0, 10.0, step=1.0, disabled=not has_dm)
 
-df = solve_star_family(B_MeV, Delta_MeV, ms_MeV, num_points=65)
+df = solve_dm_admixed_quark_star(B_MeV, Delta_MeV, ms_MeV, dm_fraction_pct=(dm_pct if has_dm else 0.0), m_chi_GeV=m_chi_gev, num_points=65)
 stable = df[df["Stable"]].copy()
 unstable = df[~df["Stable"]].copy()
 
@@ -228,6 +238,7 @@ tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
     "📈 Mass–Radius & GW",
     "🪐 3D Interior Cutaway",
     "🔥 X-Ray Cooling",
+    "🧲 Magnetar Spin-Down",
     "🏝️ Bayesian Island",
     "🔭 Candidate & Optimizer",
     "📋 Raw Data",
@@ -272,7 +283,8 @@ with tab2:
 
     col_3d_l, col_3d_r = st.columns([2.2, 1])
     with col_3d_l:
-        fig_3d, r_core_km, r_qk_km, r_eq_km, r_pole_km, flat_val, f_kep_3d, shed_3d = build_3d_cutaway_figure(r_3d, m_3d, Delta_MeV, has_crust, spin_hz)
+            dm_r_3d = float(np.interp(m_3d, stable["Mass_Msun"], stable["DM_Core_Radius_km"])) if "DM_Core_Radius_km" in stable.columns else 0.0
+    fig_3d, r_core_km, r_qk_km, r_eq_km, r_pole_km, flat_val, f_kep_3d, shed_3d = build_3d_cutaway_figure(r_3d, m_3d, Delta_MeV, has_crust, spin_hz, dm_core_km=dm_r_3d)
         st.plotly_chart(fig_3d, width="stretch")
 
     with col_3d_r:
@@ -303,6 +315,40 @@ with tab3:
         fig_lum.add_trace(go.Scatter(x=age_u, y=L_xu, mode="lines", name="Unpaired Quark Reference (Δ = 0)", line=dict(color="#64748b", width=2, dash="dash")))
         fig_lum.update_layout(title="Thermal X-Ray Luminosity L∞ (erg/s)", xaxis=dict(type="log", title="Age (Years)", gridcolor="#1e293b"), yaxis=dict(type="log", title="Photon Luminosity (erg/s)", gridcolor="#1e293b"), template="plotly_dark", paper_bgcolor="#111827", plot_bgcolor="#0b0f19", height=460)
         st.plotly_chart(fig_lum, width="stretch")
+
+with tab_mag:
+    st.subheader("🧲 Magnetar & Pulsar Magnetic Dipole + GW Spin-Down Evolution")
+    mc1, mc2, mc3, mc4 = st.columns(4)
+    with mc1:
+        b_exp = st.slider("Surface Dipole Field log₁₀(B / G)", 11.0, 15.5, 14.2, step=0.1)
+    with mc2:
+        p0_ms = st.slider("Birth Spin Period P₀ (ms)", 1.0, 20.0, 2.0, step=0.5)
+    with mc3:
+        ellip_exp = st.slider("Quadrupole Ellipticity log₁₀(ε)", -8.0, -4.0, -6.0, step=0.25)
+    with mc4:
+        b_dec = st.slider("Hall/Ohmic Field Decay (yr)", 1000.0, 100000.0, 15000.0, step=1000.0)
+
+    m_mag = min(M_cool, m_max_static)
+    r_mag = float(np.interp(m_mag, stable["Mass_Msun"], stable["Radius_km"]))
+    mag_df = simulate_magnetar_spindown(m_mag, r_mag, B_gauss=(10.0 ** b_exp), P0_ms=p0_ms, ellipticity=(10.0 ** ellip_exp), b_decay_yr=b_dec)
+
+    cur_row = mag_df.iloc[-1]
+    mm1, mm2, mm3 = st.columns(3)
+    mm1.metric("Final Period at 1 Myr", f"{cur_row['Period_ms']:.1f} ms", f"Spin Freq: {cur_row['Spin_Freq_Hz']:.2f} Hz")
+    mm2.metric("Initial Spin-Down Power Ė₀", f"{mag_df.iloc[0]['SpinDown_Luminosity_erg_s']:.2e} erg/s", "Magnetar Outburst Regime" if b_exp >= 14.0 else "Canonical Pulsar")
+    mm3.metric("Effective Braking Index n", f"{mag_df.iloc[0]['Braking_Index_n']:.2f}", "n=5 GW Dominated | n=3 Pure Dipole")
+
+    ml, mr = st.columns(2)
+    with ml:
+        fig_p = go.Figure()
+        fig_p.add_trace(go.Scatter(x=mag_df["Age_yr"], y=mag_df["Period_ms"], mode="lines", name="Spin Period P(t)", line=dict(color="#38bdf8", width=3)))
+        fig_p.update_layout(title="Rotational Period Evolution P(t)", xaxis=dict(type="log", title="Age (Years)", gridcolor="#1e293b"), yaxis=dict(type="log", title="Spin Period P (ms)", gridcolor="#1e293b"), template="plotly_dark", paper_bgcolor="#111827", plot_bgcolor="#0b0f19", height=440)
+        st.plotly_chart(fig_p, width="stretch")
+    with mr:
+        fig_ed = go.Figure()
+        fig_ed.add_trace(go.Scatter(x=mag_df["Age_yr"], y=mag_df["SpinDown_Luminosity_erg_s"], mode="lines", name="Dipole + GW Luminosity Ė(t)", line=dict(color="#f59e0b", width=3)))
+        fig_ed.update_layout(title="Spin-Down Energy Loss Luminosity Ė(t)", xaxis=dict(type="log", title="Age (Years)", gridcolor="#1e293b"), yaxis=dict(type="log", title="Luminosity Ė (erg/s)", gridcolor="#1e293b"), template="plotly_dark", paper_bgcolor="#111827", plot_bgcolor="#0b0f19", height=440)
+        st.plotly_chart(fig_ed, width="stretch")
 
 with tab4:
     safe_w, tot_c = get_safe_worker_count(0.75)
@@ -561,3 +607,4 @@ with tab8:
     if not api_dbg_df.empty:
         st.dataframe(api_dbg_df, width="stretch")
     st.text_area("Verbose Debug Output", value=full_debug_text, height=340)
+
