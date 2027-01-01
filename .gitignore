@@ -15,3 +15,5 @@ api_debug_trace.csv
 Thumbs.db
 .vscode/
 .idea/
+
+.streamlit/
