@@ -235,7 +235,7 @@ k3.metric("LIGO Tidal Deformability Λ(1.4)", f"{lam_14:.1f}" if not np.isnan(la
 k4.metric("Max Sound Speed (cₛ / c)", f"{max_cs:.3f} c", "CAUSAL (cₛ ≤ c)" if causal_ok else "SUPERLUMINAL VIOLATION", delta_color="normal" if causal_ok else "inverse")
 
 st.write("")
-tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8 = st.tabs([
+tab1, tab2, tab_rad, tab_gw, tab3, tab_mag, tab4, tab5, tab_sky, tab6, tab7, tab8 = st.tabs([
     "📈 Mass–Radius & GW",
     "🪐 3D Interior Cutaway",
     "🔬 Radial Core Profile",
